@@ -57,6 +57,24 @@ class CapsRingBuffer : public ring_buffer::RingBuffer {
   BaseType_t reset();
 
  protected:
+  // ESPHome 2026.9.1 stores a handle; newer versions derive it from the static
+  // structure. Select the existing base-class representation at compile time.
+  template<typename Buffer = CapsRingBuffer> RingbufHandle_t ring_handle_() const {
+    const auto *self = static_cast<const Buffer *>(this);
+    if constexpr (requires { self->handle_(); }) {
+      return self->handle_();
+    } else {
+      return self->handle_;
+    }
+  }
+
+  template<typename Buffer = CapsRingBuffer> void set_legacy_handle_(RingbufHandle_t handle) {
+    auto *self = static_cast<Buffer *>(this);
+    if constexpr (requires { self->handle_ = handle; }) {
+      self->handle_ = handle;
+    }
+  }
+
   bool discard_bytes_(size_t discard_bytes);
 
  private:
@@ -108,10 +126,10 @@ inline const char *policy_str(RingBufferPolicy p) {
 }  // namespace detail
 
 inline CapsRingBuffer::~CapsRingBuffer() {
-  if (this->handle_ != nullptr) {
-    vRingbufferDelete(this->handle_);
+  if (this->storage_ != nullptr) {
+    vRingbufferDelete(this->ring_handle_());
     heap_caps_free(this->storage_);
-    this->handle_ = nullptr;
+    this->set_legacy_handle_(nullptr);
     this->storage_ = nullptr;
     this->size_ = 0;
   }
@@ -124,8 +142,9 @@ inline bool CapsRingBuffer::install(size_t len, uint32_t caps, RingbufferType_t 
   this->storage_ = mem;
   this->size_ = len;
   this->type_ = type;
-  this->handle_ = xRingbufferCreateStatic(len, type, mem, &this->structure_);
-  if (this->handle_ == nullptr) {
+  const auto handle = xRingbufferCreateStatic(len, type, mem, &this->structure_);
+  this->set_legacy_handle_(handle);
+  if (handle == nullptr) {
     heap_caps_free(mem);
     this->storage_ = nullptr;
     this->size_ = 0;
@@ -140,13 +159,13 @@ inline size_t CapsRingBuffer::read(void *data, size_t len, TickType_t ticks_to_w
     return ring_buffer::RingBuffer::read(data, len, ticks_to_wait);
 
   size_t item_len = 0;
-  void *item = xRingbufferReceive(this->handle_, &item_len, ticks_to_wait);
+  void *item = xRingbufferReceive(this->ring_handle_(), &item_len, ticks_to_wait);
   if (item == nullptr)
     return 0;
 
   const size_t copied = std::min(item_len, len);
   std::memcpy(data, item, copied);
-  vRingbufferReturnItem(this->handle_, item);
+  vRingbufferReturnItem(this->ring_handle_(), item);
   return copied;
 }
 
@@ -166,7 +185,7 @@ inline size_t CapsRingBuffer::write_without_replacement(const void *data, size_t
   if (!this->is_nosplit_())
     return ring_buffer::RingBuffer::write_without_replacement(data, len, ticks_to_wait, write_partial);
 
-  if (xRingbufferSend(this->handle_, data, len, ticks_to_wait))
+  if (xRingbufferSend(this->ring_handle_(), data, len, ticks_to_wait))
     return len;
   return 0;
 }
@@ -177,10 +196,10 @@ inline BaseType_t CapsRingBuffer::reset() {
 
   while (true) {
     size_t item_len = 0;
-    void *item = xRingbufferReceive(this->handle_, &item_len, 0);
+    void *item = xRingbufferReceive(this->ring_handle_(), &item_len, 0);
     if (item == nullptr)
       return pdPASS;
-    vRingbufferReturnItem(this->handle_, item);
+    vRingbufferReturnItem(this->ring_handle_(), item);
   }
 }
 
@@ -191,11 +210,11 @@ inline bool CapsRingBuffer::discard_bytes_(size_t discard_bytes) {
   size_t discarded = 0;
   while (discarded < discard_bytes) {
     size_t item_len = 0;
-    void *item = xRingbufferReceive(this->handle_, &item_len, 0);
+    void *item = xRingbufferReceive(this->ring_handle_(), &item_len, 0);
     if (item == nullptr)
       break;
     discarded += item_len;
-    vRingbufferReturnItem(this->handle_, item);
+    vRingbufferReturnItem(this->ring_handle_(), item);
   }
   return discarded >= discard_bytes;
 }
