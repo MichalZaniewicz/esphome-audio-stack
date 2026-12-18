@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import psram
@@ -75,9 +77,15 @@ async def to_code(config):
     # other components can still resolve the newest compatible esp-dsp release.
     add_idf_component(name="espressif/esp-dsp", ref="^1.8.0")
     # esp_aec wraps the ESP-SR v2 low-level afe_aec API directly so no-codec
-    # devices do not need the full GMF pipeline or codec stack. Track the
-    # current 2.4.x line for Espressif's full-duplex AEC fixes.
-    add_idf_component(name="espressif/esp-sr", ref="^2.4.6")
+    # devices do not need the full GMF pipeline or codec stack. Pinned, because
+    # esp-sr 2.6.2 requires exactly esp-dl 3.3.13 and a floating range moves
+    # both under an unchanged config.
+    add_idf_component(name="espressif/esp-sr", ref="2.6.2")
+    # esp-dl 3.3.13 does not compile with the GCC in ESP-IDF 6 on its own.
+    add_idf_component(
+        name="esp_dl_compat",
+        path=str(Path(__file__).parent / "idf_components" / "esp_dl_compat"),
+    )
 
 
 @automation.register_action(
